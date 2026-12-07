@@ -30,6 +30,24 @@ def _int(name: str, default: str) -> int:
                          f"Fix it in your .env file (for example {name}={default}).") from None
 
 
+def _price_pair(name: str, default: str):
+    """A price as 'input,output' (US dollars per million tokens), or None when switched off ('0' or '0,0')."""
+    raw = os.getenv(name, default).strip()
+    if raw in ("", "0"):
+        return None
+    parts = [p.strip() for p in raw.split(",")]
+    try:
+        if len(parts) != 2:
+            raise ValueError
+        a, b = float(parts[0]), float(parts[1])
+        if a < 0 or b < 0:
+            raise ValueError
+    except ValueError:
+        raise SystemExit(f"Setting {name} must look like input,output in US dollars per million tokens "
+                         f"(for example {default}), or 0 to switch it off, but .env says '{raw}'.") from None
+    return None if (a == 0 and b == 0) else (a, b)
+
+
 def _float(name: str, default: str) -> float:
     raw = os.getenv(name, default).strip()
     try:
@@ -64,6 +82,11 @@ LLM_TIMEOUT_HOSTED = _int("LLM_TIMEOUT_HOSTED", "20")    # seconds per hosted ca
 LLM_TIMEOUT_LOCAL = _int("LLM_TIMEOUT_LOCAL", "300")     # seconds per local call
 LLM_MAX_OUTPUT_TOKENS = _int("LLM_MAX_OUTPUT_TOKENS", "300")
 DAILY_BUDGET_USD = _float("DAILY_BUDGET_USD", "0.50")    # 0 = no cap
+# Price guard (Stage 4.3): any model may be used, but a hosted lane priced above this ceiling
+# (US dollars per million tokens, "input,output") is switched off, and a hosted lane whose price
+# is unknown must have LLM_PRICE_<SLOT> set. 0 switches the guard off.
+LLM_PRICE_CEILING = _price_pair("LLM_PRICE_CEILING", "3,15")
+USD_TO_NGN = _float("USD_TO_NGN", "1340")                # rough rate, only used to show naira estimates
 BUDGET_ALERT_PERCENT = _int("BUDGET_ALERT_PERCENT", "80")
 MODEL_TURNS_PER_HOUR = _int("MODEL_TURNS_PER_HOUR", "30")    # per phone
 MAX_MESSAGE_CHARS = _int("MAX_MESSAGE_CHARS", "600")         # longer messages are cut

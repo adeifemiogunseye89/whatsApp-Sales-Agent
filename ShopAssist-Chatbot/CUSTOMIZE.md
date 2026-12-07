@@ -23,6 +23,7 @@ Anything you set in `.env` overrides the default in `app/config.py`.
 | `LLM_PRIMARY`, `LLM_BACKUP`, `LLM_LOCAL` | The bot's brain, tried in this order. Each is `provider:model`. See section 8. | local only |
 | `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`, ... | Keys for the providers you use. Never commit a real key. | empty |
 | `DAILY_BUDGET_USD`, `BUDGET_ALERT_PERCENT` | Paid lanes pause for the day at the budget (`0` = no cap); alert at the percentage. | `0.50`, `80` |
+| `LLM_PRICE_CEILING`, `USD_TO_NGN` | Price guard: a hosted lane priced above this (USD per million tokens, `input,output`) is switched off; `0` switches the guard off. The dollar-to-naira rate is only used to show naira estimates. | `3,15`, `1340` |
 | `MODEL_TURNS_PER_HOUR`, `MAX_MESSAGE_CHARS` | Per phone: model turns per hour, and the longest message the model reads. | `30`, `600` |
 | `LLM_TIMEOUT_HOSTED`, `LLM_TIMEOUT_LOCAL`, `LLM_MAX_OUTPUT_TOKENS` | Seconds to wait for a hosted / local call; longest reply. | `20`, `300`, `300` |
 | `OLLAMA_NUM_CTX`, `OLLAMA_KEEP_ALIVE`, `LLM_WARM_UP` | Local model memory window, how long it stays loaded, and whether to load it at server start. | `6144`, `1h`, off |
@@ -87,11 +88,12 @@ Quick start with a hosted model (about $5 prepaid lasts thousands of turns):
 2. Put the key in `.env`, for example `ANTHROPIC_API_KEY=...` (never commit it).
 3. Install the matching package once: `pip install langchain-anthropic` (or `langchain-openai` for groq, gemini, openrouter, mistral, cerebras, openai).
 4. Set the lane, for example `LLM_PRIMARY=anthropic:claude-haiku-5-5`. Keep `LLM_LOCAL` as the slow last resort, or set it empty.
-5. Run `python -m check_lanes`. It makes one tiny call per lane and tells you in plain English what to fix (no credit, retired model name, rate limit, wrong key). Add `--models` to list the model names your key can use.
+5. Run `python -m check_lanes`. It makes one tiny call per lane and tells you in plain English what to fix (no credit, retired model name, rate limit, wrong key). Add `--models` to list **only the chat models** your key can use, with names ready to paste into `.env` (the `models/` prefix is removed and nothing is cut off).
 6. Start `python -m chat`. It loads each lane first (so your first message is not slow), then prints each lane with its price and whether its key is found. Each reply shows which lane answered, the model time and the cost.
 
 Rules to know:
 - **Price.** `claude-haiku-5-5` is built in. For any other hosted model set `LLM_PRICE_PRIMARY=input,output` (USD per million tokens, `0,0` for a free tier). An unknown price is assumed to be expensive on purpose, so spend is never hidden.
+- **Price guard.** Any model may be used, but a hosted lane whose price is unknown stops running until you set `LLM_PRICE_<SLOT>=input,output` (use `0,0` for a free tier), and a lane priced above `LLM_PRICE_CEILING` is switched off with a clear message and one operator alert a day. `python -m chat` and `python -m check_lanes` show an estimated cost per model call for every lane. If you move to a model that costs more, raise the ceiling on purpose.
 - **Budget.** At `DAILY_BUDGET_USD` paid lanes pause until tomorrow (Lagos time); the local lane still works. You get an alert once a day at `BUDGET_ALERT_PERCENT` and at the cap (console, plus `HUMAN_ESCALATION_WEBHOOK` if set).
 - **Free tiers are small.** For example Groq's free tier allowed 8,000 tokens a minute; one of our model calls is about 2,400 tokens, so only 1 or 2 customer messages a minute fit. Use a free tier to build and test, a paid or higher-limit plan for the demo.
 - **Rate limits.** If a provider asks for a short wait (6 seconds or less) the bot waits and retries once inside the same turn. A longer limit rests that lane (never more than 2 minutes) and the next lane is tried. Credit problems and bad keys pause a lane for 30 minutes.

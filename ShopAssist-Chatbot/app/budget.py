@@ -12,7 +12,8 @@ from datetime import datetime
 import httpx
 
 from app import db
-from app.config import BUDGET_ALERT_PERCENT, DAILY_BUDGET_USD, HUMAN_ESCALATION_WEBHOOK
+from app.config import (BUDGET_ALERT_PERCENT, DAILY_BUDGET_USD, HUMAN_ESCALATION_WEBHOOK,
+                        LLM_PRICE_CEILING, USD_TO_NGN)
 from app.textfmt import WAT
 
 # USD per million tokens (input, output). Override per lane with e.g.
@@ -40,6 +41,57 @@ def price_for(lane) -> tuple[float, float, bool]:
         if name in lane.model.lower():
             return a, b, False
     return (*UNKNOWN_HOSTED_PRICE, True)
+
+
+EST_TOKENS_IN, EST_TOKENS_OUT = 3000, 100      # a typical model call: the basis of the cost estimate shown to the owner
+
+
+def price_setting_error(lane) -> str | None:
+    """The owner wrote LLM_PRICE_<SLOT> but not as 'input,output'."""
+    raw = os.getenv(f"LLM_PRICE_{lane.slot.upper()}", "").strip()
+    if not raw:
+        return None
+    try:
+        a, b = raw.split(",")
+        float(a), float(b)
+        return None
+    except ValueError:
+        return f"LLM_PRICE_{lane.slot.upper()} is '{raw}' but must look like input,output (for example 0.10,0.50)"
+
+
+def price_problem(lane) -> str | None:
+    """Why the PRICE GUARD switches a hosted lane off (None = it may run).
+
+    Any model may be used; the guard only stops silent cost:
+      * a hosted lane whose price is unknown must have LLM_PRICE_<SLOT> set (0,0 for a free tier)
+      * a hosted lane priced above LLM_PRICE_CEILING is switched off until the owner raises the ceiling
+    Ollama is free. LLM_PRICE_CEILING=0 switches the whole guard off."""
+    ceiling = LLM_PRICE_CEILING
+    if ceiling is None or lane.provider == "ollama":
+        return None
+    bad = price_setting_error(lane)
+    if bad:
+        return bad
+    a, b, assumed = price_for(lane)
+    if assumed:
+        return (f"its price is unknown: set LLM_PRICE_{lane.slot.upper()}=input,output "
+                "(US dollars per million tokens; 0,0 for a free tier)")
+    if a > ceiling[0] or b > ceiling[1]:
+        return (f"its price (${a:g} in / ${b:g} out per million tokens) is above your ceiling "
+                f"(${ceiling[0]:g} / ${ceiling[1]:g}); raise LLM_PRICE_CEILING to allow it, "
+                "or set it to 0 to switch this guard off")
+    return None
+
+
+def estimate_call_usd(lane) -> float:
+    a, b, _ = price_for(lane)
+    return (EST_TOKENS_IN * a + EST_TOKENS_OUT * b) / 1_000_000
+
+
+def estimate_text(lane) -> str:
+    """e.g. 'about $0.00035 (₦0.47) per model call'; empty for a free lane."""
+    usd = estimate_call_usd(lane)
+    return "" if usd == 0 else f"about ${usd:.5f} (₦{usd * USD_TO_NGN:.2f}) per model call"
 
 
 def is_paid(lane) -> bool:

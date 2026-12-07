@@ -262,6 +262,7 @@ class LaneRouter:
         self.lanes = configured_lanes() if lanes is None else list(lanes)
         self._builder = graph_builder or self._real_graph
         self._graphs, self._down_until, self._fails = {}, {}, {}
+        self._alerted: dict[str, str] = {}                   # lane label -> day of its price-guard alert
         self._clock, self._sleep = clock, sleep
         self._tl = threading.local()                          # per-thread: last use + errors
 
@@ -279,16 +280,36 @@ class LaneRouter:
             return ["no model lane configured: set LLM_PRIMARY or LLM_LOCAL"]
         out = []
         for lane in self.lanes:
-            state = "ready" if has_key(lane) else f"OFF ({KEY_ENV.get(lane.provider)} not set)"
+            problem = budget.price_problem(lane)
+            if not has_key(lane):
+                state = f"OFF ({KEY_ENV.get(lane.provider)} not set)"
+            elif problem:
+                state = f"BLOCKED by the price guard: {problem}"
+            else:
+                state = "ready"
             a, b, assumed = budget.price_for(lane)
             price = "free" if not (a or b) else f"${a:g}/${b:g} per M tokens" + (" (ASSUMED: set LLM_PRICE_" + lane.slot.upper() + ")" if assumed else "")
-            out.append(f"{lane.label}: {state}, {price}")
+            estimate = budget.estimate_text(lane)
+            out.append(f"{lane.label}: {state}, {price}" + (f", {estimate}" if estimate else ""))
         return out
 
     def available_lanes(self) -> list[Lane]:
         now = self._clock()
         return [ln for ln in self.lanes
-                if has_key(ln) and self._down_until.get(ln.label, 0) <= now and budget.lane_allowed(ln)]
+                if has_key(ln) and self._down_until.get(ln.label, 0) <= now and budget.lane_allowed(ln)
+                and budget.price_problem(ln) is None]
+
+    def _alert_blocked(self) -> None:
+        """Tell the operator, at most once a day per lane, that the price guard switched a lane off."""
+        day = budget.today()
+        for ln in self.lanes:
+            if not has_key(ln) or self._alerted.get(ln.label) == day:
+                continue
+            problem = budget.price_problem(ln)
+            if problem:
+                self._alerted[ln.label] = day
+                budget.notify_operator(f"lane_price_blocked:{ln.label}",
+                                       f"Model lane {ln.label} is switched off by the price guard: {problem}")
 
     # ----- building -----
     def _real_graph(self, lane: Lane):
@@ -337,6 +358,7 @@ class LaneRouter:
         msgs = list(inp["messages"])
         before_retry = inp.get("before_retry")
         self._tl.last, self._tl.errors, self._tl.timings = None, [], []
+        self._alert_blocked()
         tried: list[tuple[str, str]] = []
         timings: list[int] = []
         for lane in self.available_lanes():
@@ -376,6 +398,7 @@ class LaneRouter:
     def prepare(self) -> list[dict]:
         """Load every available lane NOW (import its package, build its graph) so the first
         customer does not pay that start-up cost. Never raises."""
+        self._alert_blocked()
         out = []
         for lane in self.available_lanes():
             started = self._clock()

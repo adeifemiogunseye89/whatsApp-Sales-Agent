@@ -9,6 +9,7 @@ Why: a lane can be "ready" in the banner and still fail on the first real messag
 It makes one call of a few tokens per lane: a fraction of a naira, nothing if the lane is free.
 """
 import os
+import re
 import sys
 import time
 
@@ -24,27 +25,71 @@ def _http_get(url: str, headers: dict | None = None) -> dict:
     return r.json()
 
 
-def list_models(lane, http_get=_http_get, limit: int = 40) -> list[str]:
-    """The model names this lane's key can actually use (empty if it cannot be listed)."""
+# Words that mark a model as NOT a chat model (image, speech, embedding, safety, research agents...).
+# Matched against whole words of the name, so "alive" or "deliver" are never caught by accident.
+NON_CHAT_WORDS = {"embed", "embedding", "embeddings", "tts", "audio", "image", "imagen", "veo", "live",
+                  "whisper", "orpheus", "guard", "safeguard", "moderation", "transcribe", "speech", "aqa",
+                  "computer", "antigravity", "research", "rerank", "realtime", "dall", "sora"}
+
+
+class ModelList(list):
+    """A plain list of names that also remembers how many non-chat models were hidden."""
+    hidden = 0
+
+
+def is_chat_model(name: str) -> bool:
+    words = re.split(r"[^a-z0-9.]+", name.lower())
+    return not any(w in NON_CHAT_WORDS or w.startswith("embed") for w in words if w)
+
+
+def _copy_ready(name: str) -> str:
+    return name[len("models/"):] if name.startswith("models/") else name      # Gemini lists "models/<name>"
+
+
+def list_models(lane, http_get=_http_get, limit: int | None = None) -> ModelList:
+    """The CHAT models this lane's key can use, with names ready to paste into .env:
+    non-chat models (image, speech, embedding, safety) are hidden and counted, the
+    'models/' prefix is dropped, and nothing is cut off. Empty if the list cannot be fetched."""
     try:
         if lane.provider == "ollama":
             data = http_get(f"{OLLAMA_BASE_URL.rstrip('/')}/api/tags")
-            return sorted(m["name"] for m in data.get("models", []))[:limit]
-        key = os.getenv(llm.KEY_ENV[lane.provider], "")
-        if lane.provider == "anthropic":
-            data = http_get("https://api.anthropic.com/v1/models",
-                            {"x-api-key": key, "anthropic-version": "2023-06-01"})
+            names = [m["name"] for m in data.get("models", [])]
         else:
-            base = llm.BASE_URL.get(lane.provider, "https://api.openai.com/v1")
-            data = http_get(base.rstrip("/") + "/models", {"Authorization": f"Bearer {key}"})
-        return sorted(m["id"] for m in data.get("data", []))[:limit]
+            key = os.getenv(llm.KEY_ENV[lane.provider], "")
+            if lane.provider == "anthropic":
+                data = http_get("https://api.anthropic.com/v1/models",
+                                {"x-api-key": key, "anthropic-version": "2023-06-01"})
+            else:
+                base = llm.BASE_URL.get(lane.provider, "https://api.openai.com/v1")
+                data = http_get(base.rstrip("/") + "/models", {"Authorization": f"Bearer {key}"})
+            names = [m["id"] for m in data.get("data", [])]
     except Exception:
-        return []
+        return ModelList()
+    clean = {_copy_ready(n) for n in names}
+    chat = sorted(n for n in clean if is_chat_model(n))
+    out = ModelList(chat if limit is None else chat[:limit])
+    out.hidden = len(clean) - len(chat)
+    return out
+
+
+def _wrap(names: list[str], width: int = 100) -> list[str]:
+    lines, line = [], ""
+    for n in names:
+        piece = n + ", "
+        if line and len(line) + len(piece) > width:
+            lines.append(line.rstrip(", "))
+            line = ""
+        line += piece
+    if line:
+        lines.append(line.rstrip(", "))
+    return lines
 
 
 def explain(kind: str, lane, err: Exception, wait: float | None = None, models: list[str] | None = None) -> str:
     """Plain-English cause and fix for a failed lane."""
     key_name = llm.KEY_ENV.get(lane.provider, "")
+    if kind == "price_guard":
+        return f"The price guard has switched this lane off because {err}."
     if kind == "no_key":
         return f"No API key found. Add {key_name}=... to your .env file (see CUSTOMIZE.md, section 8)."
     if kind == "no_package":
@@ -68,7 +113,7 @@ def explain(kind: str, lane, err: Exception, wait: float | None = None, models: 
         return "Could not reach the provider (network problem or provider outage). Check your internet connection and retry."
     text = str(err).lower()
     if "not found" in text or "does not exist" in text or "404" in text:
-        shown = (" Models this key can use: " + ", ".join(models[:15]) + ".") if models else \
+        shown = (" Chat models this key can use: " + ", ".join(models[:15]) + (", ... (run with --models for the full list)" if len(models) > 15 else "") + ".") if models else \
                 " Run this check with --models to list what your key can use."
         return (f"This key cannot use the model name '{lane.model}' (it may be retired, mistyped, or not "
                 f"included in your plan).{shown} Then fix the lane in .env.")
@@ -79,6 +124,12 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
                show_models: bool = False) -> dict:
     started = clock()
     wait = None
+    problem = budget.price_problem(lane) if llm.has_key(lane) else None      # the price guard comes first: no call, no spend
+    if problem:
+        models = lister(lane) if show_models else []
+        return {"lane": lane.label, "ok": False, "kind": "price_guard", "ms": 0,
+                "fix": explain("price_guard", lane, problem), "models": models or [],
+                "estimate": budget.estimate_text(lane)}
     try:
         reply = factory(lane).invoke("Reply with the single word OK.")
     except Exception as e:
@@ -94,7 +145,8 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
                 "fix": explain(kind, lane, e, wait, models), "models": models or []}
     i, o, *_ = llm.usage_from([reply])
     return {"lane": lane.label, "ok": True, "ms": int((clock() - started) * 1000), "in": i, "out": o,
-            "cost_micro": budget.cost_micro(lane, i, o), "text": str(getattr(reply, "content", "")).strip()[:40],
+            "cost_micro": budget.cost_micro(lane, i, o), "estimate": budget.estimate_text(lane),
+            "text": str(getattr(reply, "content", "")).strip()[:40],
             "models": lister(lane) if show_models else []}
 
 
@@ -113,11 +165,26 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
             good += 1
             out(f"  OK in {r['ms'] / 1000:.1f}s, replied '{r['text']}', {r['in']} tokens in / {r['out']} out, "
                 f"about ${r['cost_micro'] / 1_000_000:.5f}")
+            if r.get("estimate"):
+                out(f"  Estimated cost in the bot: {r['estimate']} "
+                    f"(basis: {budget.EST_TOKENS_IN:,} tokens in and {budget.EST_TOKENS_OUT} out; a customer message uses 1 to 2 calls)")
+        elif r["kind"] == "price_guard":
+            out("  BLOCKED by the price guard")
+            out(f"  Fix: {r['fix']}")
         else:
             out(f"  FAILED ({r['kind']}) after {r['ms'] / 1000:.1f}s")
             out(f"  Fix: {r['fix']}")
-        if r["models"] and (show_models or not r["ok"]):
-            out("  Models available to this lane: " + ", ".join(r["models"][:25]))
+        models = r["models"]
+        if models and (show_models or not r["ok"]):
+            out(f"  Chat models this key can use ({len(models)}):")
+            for line in _wrap(models):
+                out("    " + line)
+            hidden = getattr(models, "hidden", 0)
+            if hidden:
+                out(f"  ({hidden} other models are hidden: image, speech, embedding and safety models are not chat models.)")
+            slot = lane.slot.upper()
+            out(f"  Use one as LLM_{slot}={lane.provider}:<name>. A model that is not in the built-in price list "
+                f"also needs LLM_PRICE_{slot}=input,output.")
     out("")
     out(f"{good} of {len(lanes)} lane(s) working." + ("" if good else " Fix the lines marked 'Fix:' above, then run this again."))
     return 0 if good else 1
