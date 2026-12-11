@@ -4,6 +4,7 @@ Kept free of app imports (except config) so every other module can use it
 without creating an import cycle.
 """
 import re
+import sys
 from datetime import datetime, timedelta, timezone
 
 from app.config import CURRENCY
@@ -27,6 +28,23 @@ def fix_order_dashes(text: str) -> str:
     """Make the hyphen right after 'ORD' a plain one. Customers copy IDs from the bot's
     messages, and our reality checks look for a plain hyphen."""
     return _ORD_DASH_RE.sub("ORD-", text)
+
+
+def safe_console() -> None:
+    """Never let a naira sign (or any character the console cannot encode) crash the program.
+
+    A real console shows it fine. When output is PIPED or REDIRECTED (a log file, a service, a test),
+    Windows uses a legacy encoding (cp1252) that cannot encode the naira sign, and print() raised
+    UnicodeEncodeError: the lane banner at start-up hit exactly that. So: when the output is not a
+    console, write UTF-8; in every case, replace anything still unencodable instead of raising."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if hasattr(stream, "isatty") and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                stream.reconfigure(errors="replace")
+        except Exception:                       # a stream that cannot be reconfigured is left alone
+            pass
 
 
 def hours_phrase(n: int) -> str:

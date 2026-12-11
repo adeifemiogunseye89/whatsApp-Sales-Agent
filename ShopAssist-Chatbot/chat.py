@@ -9,12 +9,14 @@ import sys
 from app.agent import router, run_agent
 from app.db import init_db, open_orders_for_phone
 from app.session import clear, get_session
+from app.textfmt import safe_console
 
 PHONE = "live-user"   # pretend phone number for your test session
 QUIET = "--quiet" in sys.argv   # hide the [state] / [turn] developer lines
 
 
 def main():
+    safe_console()               # a naira sign must never crash the banner or a reply
     init_db()   # create the notebook (tables + your seed data) if missing
     print("ShopAssist is online. Model lanes:")
     for line in router.describe():

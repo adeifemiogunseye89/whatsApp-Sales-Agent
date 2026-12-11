@@ -361,7 +361,7 @@ def test_n6_the_exit_code_is_1_when_every_lane_is_blocked():
 
 
 def test_n6_the_command_runs_end_to_end_with_a_blocked_lane():
-    out = subprocess.run([sys.executable, "-m", "check_lanes"], cwd=str(ROOT), capture_output=True, text=True, timeout=90,
+    out = subprocess.run([sys.executable, "-m", "check_lanes"], cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
                          env=subprocess_env(LLM_PRIMARY="gemini:gemini-3.1-flash-lite", LLM_LOCAL=""))
     assert out.returncode == 1 and "Traceback" not in out.stdout + out.stderr, out.stdout + out.stderr
     assert "BLOCKED by the price guard" in out.stdout and "LLM_PRICE_PRIMARY" in out.stdout and "0 of 1 lane(s) working" in out.stdout
@@ -369,7 +369,7 @@ def test_n6_the_command_runs_end_to_end_with_a_blocked_lane():
 
 # ---------------- N7: the chat banner ----------------
 def test_n7_the_chat_banner_shows_the_guard():
-    out = subprocess.run([sys.executable, "-m", "chat", "--quiet"], cwd=str(ROOT), input="quit\n", capture_output=True, text=True, timeout=90,
+    out = subprocess.run([sys.executable, "-m", "chat", "--quiet"], cwd=str(ROOT), input="quit\n", capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
                          env=subprocess_env(LLM_PRIMARY="gemini:gemini-3.1-flash-lite", LLM_LOCAL=""))
     assert out.returncode == 0 and "BLOCKED by the price guard" in out.stdout and "LLM_PRICE_PRIMARY" in out.stdout, out.stdout + out.stderr
 

@@ -88,7 +88,7 @@ Quick start with a hosted model (about $5 prepaid lasts thousands of turns):
 2. Put the key in `.env`, for example `ANTHROPIC_API_KEY=...` (never commit it).
 3. Install the matching package once: `pip install langchain-anthropic` (or `langchain-openai` for groq, gemini, openrouter, mistral, cerebras, openai).
 4. Set the lane, for example `LLM_PRIMARY=anthropic:claude-haiku-5-5`. Keep `LLM_LOCAL` as the slow last resort, or set it empty.
-5. Run `python -m check_lanes`. It makes one tiny call per lane and tells you in plain English what to fix (no credit, retired model name, rate limit, wrong key). Add `--models` to list **only the chat models** your key can use, with names ready to paste into `.env` (the `models/` prefix is removed and nothing is cut off).
+5. Run `python -m check_lanes`. It makes one tiny call per lane and tells you in plain English what to fix (no credit, retired model name, rate limit, wrong key). Add `--models` to list **only the chat models** your key can use, with names ready to paste into `.env` (the `models/` prefix is removed and nothing is cut off). Add `--all` to also see the names of the models it hid, in case the filter is wrong. A failed check shows the provider's own message (`Provider said: ...`).
 6. Start `python -m chat`. It loads each lane first (so your first message is not slow), then prints each lane with its price and whether its key is found. Each reply shows which lane answered, the model time and the cost.
 
 Rules to know:

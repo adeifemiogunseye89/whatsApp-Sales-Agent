@@ -2,7 +2,8 @@
 
 Run from the project folder:
     python -m check_lanes             test each lane in your .env (primary, backup, local)
-    python -m check_lanes --models    also list the model names each key can use
+    python -m check_lanes --models    also list the chat models each key can use
+    python -m check_lanes --all       the same, plus the models hidden as not-chat (in case the filter is wrong)
 
 Why: a lane can be "ready" in the banner and still fail on the first real message
 (no credit, a retired model name, a rate limit). This finds out BEFORE a customer does.
@@ -17,6 +18,7 @@ import httpx
 
 from app import budget, llm
 from app.config import LLM_TIMEOUT_LOCAL, OLLAMA_BASE_URL
+from app.textfmt import safe_console
 
 
 def _http_get(url: str, headers: dict | None = None) -> dict:
@@ -29,12 +31,14 @@ def _http_get(url: str, headers: dict | None = None) -> dict:
 # Matched against whole words of the name, so "alive" or "deliver" are never caught by accident.
 NON_CHAT_WORDS = {"embed", "embedding", "embeddings", "tts", "audio", "image", "imagen", "veo", "live",
                   "whisper", "orpheus", "guard", "safeguard", "moderation", "transcribe", "speech", "aqa",
-                  "computer", "antigravity", "research", "rerank", "realtime", "dall", "sora"}
+                  "computer", "antigravity", "research", "rerank", "realtime", "dall", "sora",
+                  "lyria", "banana", "robotics", "genie"}       # music, image-editing, robotics and world models
 
 
 class ModelList(list):
-    """A plain list of names that also remembers how many non-chat models were hidden."""
+    """A plain list of names that also remembers which non-chat models were hidden."""
     hidden = 0
+    hidden_names: list = []
 
 
 def is_chat_model(name: str) -> bool:
@@ -69,7 +73,13 @@ def list_models(lane, http_get=_http_get, limit: int | None = None) -> ModelList
     chat = sorted(n for n in clean if is_chat_model(n))
     out = ModelList(chat if limit is None else chat[:limit])
     out.hidden = len(clean) - len(chat)
+    out.hidden_names = sorted(n for n in clean if not is_chat_model(n))
     return out
+
+
+def _one_line(err, limit: int = 300) -> str:
+    """The provider's own words, on one line: the most useful clue when a call fails."""
+    return " ".join(str(err).split())[:limit]
 
 
 def _wrap(names: list[str], width: int = 100) -> list[str]:
@@ -110,7 +120,9 @@ def explain(kind: str, lane, err: Exception, wait: float | None = None, models: 
         if lane.provider == "ollama":
             return (f"Ollama is not answering at {OLLAMA_BASE_URL}. Open the Ollama app (or run: ollama serve), "
                     "then check the model name with: ollama list")
-        return "Could not reach the provider (network problem or provider outage). Check your internet connection and retry."
+        return ("Could not get an answer from the provider (a network problem, or a busy or unavailable model). "
+                "If a model list loaded, your internet works, so it is probably the provider: the line "
+                "'Provider said' shows its own words. Retry, or try another model.")
     text = str(err).lower()
     if "not found" in text or "does not exist" in text or "404" in text:
         shown = (" Chat models this key can use: " + ", ".join(models[:15]) + (", ... (run with --models for the full list)" if len(models) > 15 else "") + ".") if models else \
@@ -142,7 +154,8 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
             wait = llm.retry_after(e) if kind == "rate_limit" else None
         models = lister(lane) if (show_models or kind == "other") else None
         return {"lane": lane.label, "ok": False, "kind": kind, "ms": int((clock() - started) * 1000),
-                "fix": explain(kind, lane, e, wait, models), "models": models or []}
+                "fix": explain(kind, lane, e, wait, models), "models": models or [],
+                "detail": "" if kind in ("no_key", "no_package") else _one_line(e)}
     i, o, *_ = llm.usage_from([reply])
     return {"lane": lane.label, "ok": True, "ms": int((clock() - started) * 1000), "in": i, "out": o,
             "cost_micro": budget.cost_micro(lane, i, o), "estimate": budget.estimate_text(lane),
@@ -150,7 +163,8 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
             "models": lister(lane) if show_models else []}
 
 
-def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models: bool = False, out=print) -> int:
+def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models: bool = False, out=print,
+        show_all: bool = False) -> int:
     lanes = llm.configured_lanes() if lanes is None else lanes
     if not lanes:
         out("No model lane is configured. Set LLM_PRIMARY (hosted) or LLM_LOCAL (Ollama) in your .env file.")
@@ -174,6 +188,8 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
         else:
             out(f"  FAILED ({r['kind']}) after {r['ms'] / 1000:.1f}s")
             out(f"  Fix: {r['fix']}")
+            if r.get("detail"):
+                out(f"  Provider said: {r['detail']}")
         models = r["models"]
         if models and (show_models or not r["ok"]):
             out(f"  Chat models this key can use ({len(models)}):")
@@ -181,7 +197,13 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
                 out("    " + line)
             hidden = getattr(models, "hidden", 0)
             if hidden:
-                out(f"  ({hidden} other models are hidden: image, speech, embedding and safety models are not chat models.)")
+                out(f"  ({hidden} other models are hidden: image, speech, embedding, music and safety models are not chat models.)")
+                if show_all:
+                    out("  Hidden models (in case the filter is wrong):")
+                    for line in _wrap(list(getattr(models, "hidden_names", []))):
+                        out("    " + line)
+                else:
+                    out("  Run with --all to see their names.")
             slot = lane.slot.upper()
             out(f"  Use one as LLM_{slot}={lane.provider}:<name>. A model that is not in the built-in price list "
                 f"also needs LLM_PRICE_{slot}=input,output.")
@@ -190,5 +212,11 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
     return 0 if good else 1
 
 
+def main(argv=None) -> int:
+    safe_console()
+    argv = sys.argv[1:] if argv is None else argv
+    return run(show_models="--models" in argv or "--all" in argv, show_all="--all" in argv)
+
+
 if __name__ == "__main__":
-    sys.exit(run(show_models="--models" in sys.argv))
+    sys.exit(main())

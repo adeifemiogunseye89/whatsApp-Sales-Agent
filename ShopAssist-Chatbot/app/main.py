@@ -13,7 +13,10 @@ from app.agent import router, run_agent
 from app.config import LLM_WARM_UP, SWEEP_MINUTES, WHATSAPP_VERIFY_TOKEN
 from app.db import init_db, release_expired
 from app.session import purge_expired
+from app.textfmt import safe_console
 from app.whatsapp import send_whatsapp
+
+safe_console()        # start-up prints the lane banner (with a naira sign): it must not crash when output is redirected
 
 app = FastAPI(title="ShopAssist Bot", docs_url=None, redoc_url=None)
 
