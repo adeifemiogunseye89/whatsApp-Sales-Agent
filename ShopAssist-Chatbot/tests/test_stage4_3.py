@@ -208,7 +208,7 @@ def test_n3_the_banner_says_blocked_and_why_and_a_missing_key_still_says_off():
     with env(LLM_PRICE_PRIMARY="15,75", LLM_PRICE_BACKUP="0,0"):
         lines = router([BIG, FREE, LOCAL], primary=Graph(), backup=Graph(), local=Graph()).describe()
         assert "BLOCKED by the price guard" in lines[0] and "above your ceiling" in lines[0]
-        assert lines[1].endswith(": ready, free") and lines[2].endswith(": ready, free")
+        assert lines[1].endswith(": ready, free, DEMO DATA ONLY (free tier)") and lines[2].endswith(": ready, free")
         with env(ANTHROPIC_API_KEY=None):
             assert "OFF (ANTHROPIC_API_KEY not set)" in router([BIG], primary=Graph()).describe()[0]
 
@@ -275,7 +275,7 @@ def test_n4_the_naira_figure_follows_the_rate():
 def test_n4_the_banner_shows_the_estimate_for_paid_lanes_only():
     with env(LLM_PRICE_BACKUP="0,0"):
         lines = router([HAIKU, FREE], primary=Graph(), backup=Graph()).describe()
-        assert "$0.1/$0.5 per M tokens, about $0.00035 (₦0.47) per model call" in lines[0] and lines[1].endswith("free")
+        assert "$0.1/$0.5 per M tokens, about $0.00035 (₦0.47) per model call" in lines[0] and lines[1].endswith("free, DEMO DATA ONLY (free tier)")
 
 
 # ---------------- N5: the model list ----------------

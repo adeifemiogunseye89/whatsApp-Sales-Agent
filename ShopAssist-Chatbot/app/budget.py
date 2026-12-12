@@ -18,7 +18,9 @@ from app.textfmt import WAT
 
 # USD per million tokens (input, output). Override per lane with e.g.
 #   LLM_PRICE_PRIMARY=0.10,0.50      (0,0 for a free tier)
-KNOWN_PRICES = {"claude-haiku-5-5": (0.10, 0.50)}
+# Checked on 2026-12-12 against Anthropic's pricing pages (standard rates; Haiku 5.5 costs more only above
+# 100K prompt tokens, which a chat never reaches). Prices change: LLM_PRICE_<SLOT> always wins.
+KNOWN_PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 UNKNOWN_HOSTED_PRICE = (1.0, 3.0)    # deliberately pessimistic: an unknown price must not hide spend
 
 
@@ -41,6 +43,18 @@ def price_for(lane) -> tuple[float, float, bool]:
         if name in lane.model.lower():
             return a, b, False
     return (*UNKNOWN_HOSTED_PRICE, True)
+
+
+DEMO_ONLY = "DEMO DATA ONLY (free tier)"
+
+
+def free_hosted(lane) -> bool:
+    """A hosted lane on a free tier (price known to be 0,0): fine for demo data, not for real customers,
+    because free tiers can let the provider use and review what is sent (Google's Gemini terms say so)."""
+    if lane.provider == "ollama":
+        return False
+    a, b, assumed = price_for(lane)
+    return not assumed and a == 0 and b == 0
 
 
 EST_TOKENS_IN, EST_TOKENS_OUT = 3000, 100      # a typical model call: the basis of the cost estimate shown to the owner

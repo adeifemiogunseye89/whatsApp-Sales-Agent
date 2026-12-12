@@ -290,7 +290,8 @@ class LaneRouter:
             a, b, assumed = budget.price_for(lane)
             price = "free" if not (a or b) else f"${a:g}/${b:g} per M tokens" + (" (ASSUMED: set LLM_PRICE_" + lane.slot.upper() + ")" if assumed else "")
             estimate = budget.estimate_text(lane)
-            out.append(f"{lane.label}: {state}, {price}" + (f", {estimate}" if estimate else ""))
+            marker = budget.DEMO_ONLY if state == "ready" and budget.free_hosted(lane) else ""
+            out.append(f"{lane.label}: {state}, {price}" + (f", {estimate}" if estimate else "") + (f", {marker}" if marker else ""))
         return out
 
     def available_lanes(self) -> list[Lane]:

@@ -81,7 +81,10 @@ In PowerShell use the `python` prefix and backslashes.
 | `python tests\test_stage4_1.py` | `43/43 passed` |
 | `python tests\test_stage4_2.py` | `42/42 passed` |
 | `python tests\test_stage4_2_1.py` | `18/18 passed` |
-| `python tests\test_stage4_3.py` | `37/37 passed` (261 in total) |
+| `python tests\test_stage4_3.py` | `37/37 passed` |
+| `python tests\test_stage4_3_1.py` | `17/17 passed` |
+| `python tests\test_stage4_4.py` | `16/16 passed` |
+| `python tests\test_stage4_5.py` | `28/28 passed` (322 in total) |
 
 ## Layout
 | Path | Role |
@@ -99,7 +102,7 @@ In PowerShell use the `python` prefix and backslashes.
 | `app/diagnostics.py` | Per-turn record (metadata only) |
 | `app/textfmt.py`, `app/whatsapp.py`, `app/config.py` | Text helpers, Meta send client, settings |
 | `chat.py`, `check_lanes.py` | Terminal chat; lane health check |
-| `tests/` | Eleven test suites (above) |
+| `tests/` | Fourteen test suites (above) |
 | `eval/test_queries.py` | Legacy canned-queries harness (needs a running model; not part of the suites) |
 
 ## Connect real WhatsApp (not yet hardened)

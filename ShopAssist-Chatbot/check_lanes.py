@@ -172,6 +172,9 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
     good = 0
     for lane in lanes:
         out(f"\n{lane.label}")
+        if budget.free_hosted(lane):
+            out(f"  {budget.DEMO_ONLY}: free tiers can let the provider use and review what is sent "
+                "(Google's Gemini terms say so). Use a paid lane for real customers.")
         if not lane.hosted:
             out(f"  (a local model can take a minute or more the first time; waiting up to {LLM_TIMEOUT_LOCAL}s)")
         r = check_lane(lane, factory, lister, show_models=show_models)
