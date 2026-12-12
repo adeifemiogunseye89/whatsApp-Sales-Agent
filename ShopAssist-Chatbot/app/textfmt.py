@@ -11,6 +11,35 @@ from app.config import CURRENCY
 
 WAT = timezone(timedelta(hours=1))   # Nigeria: UTC+1, no daylight saving
 
+
+def now_wat() -> datetime:
+    """The current time in Lagos (tests replace this to fake the clock)."""
+    return datetime.now(WAT)
+
+
+_GREETINGS = {"morning": "Good morning", "afternoon": "Good afternoon", "evening": "Good evening", "late": "Hello"}
+
+
+def part_of_day(now: datetime) -> str:
+    """Lagos part of day: morning 05:00-11:59, afternoon 12:00-16:59, evening 17:00-20:59, otherwise late.
+    A time with a time zone is converted to Lagos time; a time without one is taken as Lagos time."""
+    if now.tzinfo is not None:
+        now = now.astimezone(WAT)
+    h = now.hour
+    if 5 <= h < 12:
+        return "morning"
+    if 12 <= h < 17:
+        return "afternoon"
+    if 17 <= h < 21:
+        return "evening"
+    return "late"
+
+
+def greeting_word(now: datetime) -> str:
+    """'Good morning', 'Good afternoon', 'Good evening', or a neutral 'Hello' late at night
+    ('Good night' is a farewell in English, so it is never an opener)."""
+    return _GREETINGS[part_of_day(now)]
+
 # Models (and phones) write look-alike hyphens: U+2010 to U+2015, the minus sign and friends.
 _DASH_CHARS = "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d"
 _DASHES = dict.fromkeys(map(ord, _DASH_CHARS), "-")

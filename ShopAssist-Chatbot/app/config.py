@@ -108,6 +108,7 @@ DAILY_RESERVATION_LIMIT = _int("DAILY_RESERVATION_LIMIT", "3")   # per phone, ro
 SWEEP_MINUTES = _int("SWEEP_MINUTES", "5")           # how often expired holds are released
 LOG_DIR = os.getenv("LOG_DIR", "logs")                         # per-turn diagnostics (no customer text)
 SESSION_TTL_HOURS = _int("SESSION_TTL_HOURS", "24")  # idle time before a chat is forgotten
+GREETING_GAP_HOURS = _float("GREETING_GAP_HOURS", "3")   # greet again after this much silence (decimals allowed, e.g. 0.01 to test)
 HANDOFF_HOURS = _int("HANDOFF_HOURS", "4")           # bot stays silent this long after escalation
 HISTORY_CAP = _int("HISTORY_CAP", "20")              # max chat messages kept / sent to the model
 HUMAN_ESCALATION_WEBHOOK = os.getenv("HUMAN_ESCALATION_WEBHOOK", "")

@@ -111,7 +111,8 @@ def receipt_text(branch, order) -> str:
         lines.append(f"{it['quantity']} × {it['name']}")
     lines += [f"Total to pay at pickup: *{money(order['total_kobo'])}*",
               f"Pickup: {branch['address']}",
-              f"Held until {wat(order['expires_at'])}. Show your pickup code at the counter."]
+              f"Held until {wat(order['expires_at'])}. Show your pickup code at the counter.",
+              "Thank you for shopping with us."]
     return "\n".join(lines)
 
 

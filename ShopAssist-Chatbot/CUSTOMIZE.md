@@ -18,6 +18,7 @@ Anything you set in `.env` overrides the default in `app/config.py`.
 | `DAILY_RESERVATION_LIMIT` | Reservations per phone in any rolling 24 hours (cancelled and expired ones count). | `3` |
 | `SWEEP_MINUTES` | How often expired holds are released while the server runs. | `5` |
 | `SESSION_TTL_HOURS`, `HISTORY_CAP` | How long an idle chat is remembered, and how many messages are kept. | `24`, `20` |
+| `GREETING_GAP_HOURS` | Hours of silence after which the bot greets again with the time-of-day greeting (Lagos time). Decimals are allowed, so `0.01` lets you test it in a minute. | `3` |
 | `HANDOFF_HOURS`, `HUMAN_ESCALATION_WEBHOOK` | How long the bot stays silent after handing a chat to a human, and where the alert is posted. | `4`, empty |
 | `LOG_DIR` | Per-turn diagnostics (`turns.jsonl`: metadata only, never customer text). | `logs` |
 | `LLM_PRIMARY`, `LLM_BACKUP`, `LLM_LOCAL` | The bot's brain, tried in this order. Each is `provider:model`. See section 8. | local only |
@@ -48,6 +49,8 @@ Rules that avoid errors:
 - This is fine for a handful of products. For a real catalogue (the 150-product demo files) use the CSV importer planned for Stage 5 instead of editing code.
 
 ## 3. Agent persona and rules: `app/agent.py` -> `SYSTEM_PROMPT`
+
+**Greeting and tone (Stage 4.5).** The first message of a chat, and the first after `GREETING_GAP_HOURS` of silence, is opened with a Lagos time-of-day greeting: *Good morning* (05:00 to 11:59), *Good afternoon* (12:00 to 16:59), *Good evening* (17:00 to 20:59), otherwise a neutral *Hello*. The code decides when to greet (`Session.greeting_due`) and tells the model through the per-turn state note; the tone rules are the `TONE & FORMAT` block of `SYSTEM_PROMPT`. The order receipt ends with *Thank you for shopping with us.*
 Change the store name, tone and wording. Keep the STRICT RULES section: it is what keeps the model honest.
 There is deliberately no example conversation in the prompt (small models copy examples verbatim).
 

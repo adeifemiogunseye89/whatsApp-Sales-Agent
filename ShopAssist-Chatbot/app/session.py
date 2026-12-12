@@ -23,8 +23,8 @@ from langchain_core.messages import (AIMessage, HumanMessage, SystemMessage,
                                      messages_to_dict)
 
 from app import db
-from app.textfmt import money
-from app.config import HANDOFF_HOURS, HISTORY_CAP, SESSION_TTL_HOURS
+from app.textfmt import greeting_word, money, now_wat, part_of_day
+from app.config import GREETING_GAP_HOURS, HANDOFF_HOURS, HISTORY_CAP, SESSION_TTL_HOURS
 
 
 STATE_MSG_NAME = "session_state"   # marks the per-turn state note; never saved
@@ -55,6 +55,7 @@ class Session:
     last_turn: dict = field(default_factory=dict, repr=False)        # diagnostics (never saved)
     model_turns: list = field(default_factory=list)                  # recent model-turn times (rate limit)
     branch_announced: bool = field(default=False, repr=False)        # branch named once per lock (never saved)
+    greet_now: bool = field(default=False, repr=False)               # this turn should open with a greeting (never saved)
     listed_branch_ids: list = field(default_factory=list)            # branches in the list last shown (for "2" / "the second")
     model_turn_active: bool = field(default=False, repr=False)       # True only while the MODEL is running this turn (never saved)
     last_active: float = field(default_factory=lambda: _now())
@@ -71,6 +72,11 @@ class Session:
     @property
     def handoff_active(self) -> bool:
         return self.handoff_until > _now()
+
+    def greeting_due(self) -> bool:
+        """True on the first message of a chat, and on the first one after a quiet gap
+        (GREETING_GAP_HOURS). Must be read BEFORE this turn saves: save() refreshes last_active."""
+        return (not self.messages) or (_now() - self.last_active >= GREETING_GAP_HOURS * 3600)
 
     def state_message(self) -> SystemMessage:
         """A short note telling the MODEL what the system already knows, rebuilt
@@ -118,6 +124,13 @@ class Session:
                          "and places the order itself when they reply YES.")
             lines.append("  If they want changes, call get_price_quote again with the corrected "
                          "items. You cannot place orders; never say an order is placed or reserved.")
+        if self.greet_now:
+            now = now_wat()
+            lines.append(f"GREETING: This is the customer's first message, or the first after a long pause. "
+                         f"It is {part_of_day(now)} in Lagos. Begin with \"{greeting_word(now)}\" and one short "
+                         "welcome, then answer their request. Do not greet again in later messages.")
+        else:
+            lines.append("GREETING: Do not greet again.")
         return SystemMessage(content="\n".join(lines), name=STATE_MSG_NAME)
 
     # ----- state changes: each one saves immediately -----
