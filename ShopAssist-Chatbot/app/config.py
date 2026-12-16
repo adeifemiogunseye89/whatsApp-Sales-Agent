@@ -86,6 +86,10 @@ DAILY_BUDGET_USD = _float("DAILY_BUDGET_USD", "0.50")    # 0 = no cap
 # (US dollars per million tokens, "input,output") is switched off, and a hosted lane whose price
 # is unknown must have LLM_PRICE_<SLOT> set. 0 switches the guard off.
 LLM_PRICE_CEILING = _price_pair("LLM_PRICE_CEILING", "3,15")
+# OpenRouter lanes (Stage 4.6): read OpenRouter's public model list at start-up to fill in prices and to check model names
+OPENROUTER_CATALOG = os.getenv("OPENROUTER_CATALOG", "on").strip().lower() not in ("off", "0", "false", "no")
+OPENROUTER_CATALOG_TTL_HOURS = _int("OPENROUTER_CATALOG_TTL_HOURS", "24")      # reuse the saved copy for this long
+OPENROUTER_CATALOG_TIMEOUT = _int("OPENROUTER_CATALOG_TIMEOUT", "8")           # seconds to wait for OpenRouter
 USD_TO_NGN = _float("USD_TO_NGN", "1340")                # rough rate, only used to show naira estimates
 BUDGET_ALERT_PERCENT = _int("BUDGET_ALERT_PERCENT", "80")
 MODEL_TURNS_PER_HOUR = _int("MODEL_TURNS_PER_HOUR", "30")    # per phone

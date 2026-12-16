@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app import budget
+from app import budget, openrouter_catalog
 from app.config import (LLM_BACKUP, LLM_LOCAL, LLM_MAX_OUTPUT_TOKENS, LLM_PRIMARY,
                         LLM_TIMEOUT_HOSTED, LLM_TIMEOUT_LOCAL, OLLAMA_BASE_URL,
                         OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX)
@@ -253,6 +253,18 @@ def usage_from(new_msgs: list) -> tuple[int, int, int, int, int]:
     return i, o, load, pre, dec
 
 
+def block_reason(lane) -> str | None:
+    """Why a lane may not run, worded for the banner: the MODEL CHECK first (an OpenRouter name that does not
+    exist, or a model that cannot use tools), then the PRICE GUARD."""
+    m = openrouter_catalog.model_problem(lane)
+    if m:
+        return f"BLOCKED by the model check: {m}"
+    p = budget.price_problem(lane)
+    if p:
+        return f"BLOCKED by the price guard: {p}"
+    return None
+
+
 class LaneRouter:
     """Drop-in for the old `agent`: .invoke({"messages": [...]}) -> {"messages": [...]}."""
 
@@ -280,15 +292,20 @@ class LaneRouter:
             return ["no model lane configured: set LLM_PRIMARY or LLM_LOCAL"]
         out = []
         for lane in self.lanes:
-            problem = budget.price_problem(lane)
+            problem = block_reason(lane)
             if not has_key(lane):
                 state = f"OFF ({KEY_ENV.get(lane.provider)} not set)"
             elif problem:
-                state = f"BLOCKED by the price guard: {problem}"
+                state = problem
+                if problem.startswith("BLOCKED by the model check"):   # a price means nothing for a model that is not there
+                    out.append(f"{lane.label}: {state}")
+                    continue
             else:
                 state = "ready"
             a, b, assumed = budget.price_for(lane)
             price = "free" if not (a or b) else f"${a:g}/${b:g} per M tokens" + (" (ASSUMED: set LLM_PRICE_" + lane.slot.upper() + ")" if assumed else "")
+            if budget.price_source(lane) == "openrouter":
+                price += " (price from OpenRouter)"
             estimate = budget.estimate_text(lane)
             marker = budget.DEMO_ONLY if state == "ready" and budget.free_hosted(lane) else ""
             out.append(f"{lane.label}: {state}, {price}" + (f", {estimate}" if estimate else "") + (f", {marker}" if marker else ""))
@@ -298,7 +315,7 @@ class LaneRouter:
         now = self._clock()
         return [ln for ln in self.lanes
                 if has_key(ln) and self._down_until.get(ln.label, 0) <= now and budget.lane_allowed(ln)
-                and budget.price_problem(ln) is None]
+                and block_reason(ln) is None]
 
     def _alert_blocked(self) -> None:
         """Tell the operator, at most once a day per lane, that the price guard switched a lane off."""
@@ -306,11 +323,16 @@ class LaneRouter:
         for ln in self.lanes:
             if not has_key(ln) or self._alerted.get(ln.label) == day:
                 continue
-            problem = budget.price_problem(ln)
-            if problem:
+            model = openrouter_catalog.model_problem(ln)
+            problem = None if model else budget.price_problem(ln)
+            if model or problem:
                 self._alerted[ln.label] = day
-                budget.notify_operator(f"lane_price_blocked:{ln.label}",
-                                       f"Model lane {ln.label} is switched off by the price guard: {problem}")
+                if model:
+                    budget.notify_operator(f"lane_model_blocked:{ln.label}",
+                                           f"Model lane {ln.label} is switched off by the model check: {model}")
+                else:
+                    budget.notify_operator(f"lane_price_blocked:{ln.label}",
+                                           f"Model lane {ln.label} is switched off by the price guard: {problem}")
 
     # ----- building -----
     def _real_graph(self, lane: Lane):

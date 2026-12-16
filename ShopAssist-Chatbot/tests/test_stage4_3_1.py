@@ -184,9 +184,9 @@ def test_n3_the_command_line_flags_do_what_they_say():
     old = check_lanes.run
     check_lanes.run = lambda **kw: seen.update(kw) or 0
     try:
-        assert check_lanes.main([]) == 0 and seen == {"show_models": False, "show_all": False}
-        check_lanes.main(["--models"]); assert seen == {"show_models": True, "show_all": False}
-        check_lanes.main(["--all"]); assert seen == {"show_models": True, "show_all": True}, "--all implies the model list too"
+        assert check_lanes.main([]) == 0 and seen == {"show_models": False, "show_all": False, "find": "", "max_out": None}
+        check_lanes.main(["--models"]); assert seen == {"show_models": True, "show_all": False, "find": "", "max_out": None}
+        check_lanes.main(["--all"]); assert seen == {"show_models": True, "show_all": True, "find": "", "max_out": None}, "--all implies the model list too"
     finally:
         check_lanes.run = old
 

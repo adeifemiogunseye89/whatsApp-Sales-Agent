@@ -8,6 +8,7 @@ import sys
 
 from app.agent import router, run_agent
 from app.db import init_db, open_orders_for_phone
+from app import openrouter_catalog
 from app.session import clear, get_session
 from app.textfmt import safe_console
 
@@ -18,6 +19,7 @@ QUIET = "--quiet" in sys.argv   # hide the [state] / [turn] developer lines
 def main():
     safe_console()               # a naira sign must never crash the banner or a reply
     init_db()   # create the notebook (tables + your seed data) if missing
+    openrouter_catalog.warm(router.lanes)         # reads OpenRouter's model list only when an OpenRouter lane exists
     print("ShopAssist is online. Model lanes:")
     for line in router.describe():
         print(f"  - {line}")

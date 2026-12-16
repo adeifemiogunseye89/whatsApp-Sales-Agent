@@ -9,6 +9,7 @@ import asyncio
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
+from app import openrouter_catalog
 from app.agent import router, run_agent
 from app.config import LLM_WARM_UP, SWEEP_MINUTES, WHATSAPP_VERIFY_TOKEN
 from app.db import init_db, release_expired
@@ -44,6 +45,7 @@ async def startup() -> None:
     purge_expired()   # forget chats idle past SESSION_TTL_HOURS
     sweep_once()      # release anything that expired while the server was off
     app.state.sweeper = asyncio.create_task(sweep_forever())
+    await asyncio.to_thread(openrouter_catalog.warm, router.lanes)   # OpenRouter's model list: only if such a lane exists
     for line in router.describe():
         print(f"[llm] {line}")
     for r in await asyncio.to_thread(router.prepare):     # pay the start-up cost now, not on the first customer

@@ -12,6 +12,7 @@ from datetime import datetime
 import httpx
 
 from app import db
+from app import openrouter_catalog
 from app.config import (BUDGET_ALERT_PERCENT, DAILY_BUDGET_USD, HUMAN_ESCALATION_WEBHOOK,
                         LLM_PRICE_CEILING, USD_TO_NGN)
 from app.textfmt import WAT
@@ -39,10 +40,32 @@ def price_for(lane) -> tuple[float, float, bool]:
             return float(a), float(b), False
         except ValueError:
             pass
+    if lane.provider == "openrouter":                     # OpenRouter's own price (read at start-up), before built-ins
+        p = openrouter_catalog.price(lane.model)
+        if p:
+            return p[0], p[1], False
+    low = lane.model.lower()
     for name, (a, b) in KNOWN_PRICES.items():
-        if name in lane.model.lower():
+        if name in low or name in low.replace(".", "-"):   # OpenRouter spells 5.5 where Anthropic writes 5-5
             return a, b, False
     return (*UNKNOWN_HOSTED_PRICE, True)
+
+
+def price_source(lane) -> str:
+    """Where the price comes from: 'local', 'env' (LLM_PRICE_<SLOT>), 'openrouter', 'built-in' or 'assumed'."""
+    if lane.provider == "ollama":
+        return "local"
+    raw = os.getenv(f"LLM_PRICE_{lane.slot.upper()}", "").strip()
+    if raw:
+        try:
+            a, b = raw.split(",")
+            float(a), float(b)
+            return "env"
+        except ValueError:
+            pass
+    if lane.provider == "openrouter" and openrouter_catalog.price(lane.model):
+        return "openrouter"
+    return "assumed" if price_for(lane)[2] else "built-in"
 
 
 DEMO_ONLY = "DEMO DATA ONLY (free tier)"
