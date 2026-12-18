@@ -53,6 +53,7 @@ class Session:
     outbox: str | None = field(default=None, repr=False)   # code-written reply for this turn (never saved)
     branch_just_confirmed: bool = field(default=False, repr=False)   # this turn only (never saved)
     last_turn: dict = field(default_factory=dict, repr=False)        # diagnostics (never saved)
+    last_trace: list = field(default_factory=list, repr=False)       # tool calls and results of the last turn, for `chat --trace` (never saved, never logged)
     model_turns: list = field(default_factory=list)                  # recent model-turn times (rate limit)
     branch_announced: bool = field(default=False, repr=False)        # branch named once per lock (never saved)
     greet_now: bool = field(default=False, repr=False)               # this turn should open with a greeting (never saved)

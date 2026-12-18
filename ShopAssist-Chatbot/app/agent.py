@@ -182,6 +182,25 @@ def _limited(session, phone: str, text: str, diag: dict, err, lead, snap) -> str
     return f"{lead}\n\n{body}" if lead else body
 
 
+TRACE_CHARS = 300
+
+
+def _short(value, limit: int = TRACE_CHARS) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def trace_lines(new_msgs) -> list[str]:
+    """What the model asked its tools to do, and what they answered (for `chat --trace`; shown on screen only)."""
+    out = []
+    for m in new_msgs:
+        for tc in getattr(m, "tool_calls", None) or []:
+            out.append(f"-> {tc['name']}({_short(json.dumps(tc.get('args', {}), ensure_ascii=False, default=str))})")
+        if getattr(m, "type", "") == "tool":
+            out.append(f"<- {getattr(m, 'name', None) or 'tool'}: {_short(getattr(m, 'content', ''))}")
+    return out
+
+
 def run_agent(phone: str, text: str) -> str | None:
     """One customer turn, with per-turn diagnostics (path, model attempts, guard
     rejections, tools, time - never the customer's words). See _run_agent."""
@@ -212,6 +231,7 @@ def _run_agent(phone: str, text: str, diag: dict) -> str | None:
                                      guard are NEVER saved to chat history."""
     set_context(phone)
     session = get_session(phone)
+    session.last_trace = []                      # this turn's tool calls, for `chat --trace`
     session.greet_now = session.greeting_due()   # first message or after a quiet gap; read BEFORE any save()
     clipped = text[:MAX_MESSAGE_CHARS]         # a very long message is cut before the model sees it
     if len(text) > len(clipped):
@@ -276,7 +296,9 @@ def _run_agent(phone: str, text: str, diag: dict) -> str | None:
 
     history = list(session.messages)   # ends with the customer's new message
     # Show the model the system's state, right before the customer's message.
-    turn_base = history[:-1] + [session.state_message()] + history[-1:]
+    note = session.state_message()
+    session.last_trace.append(f"state note given to the model: {_short(note.content, 700)}")
+    turn_base = history[:-1] + [note] + history[-1:]
     msgs = turn_base
     snap = session.snapshot()                  # what the model's tools may change: undone if the turn fails
     session.model_turn_active = True           # (reset in run_agent's finally)
@@ -289,6 +311,7 @@ def _run_agent(phone: str, text: str, diag: dict) -> str | None:
         _note_use(agent, diag)
         new_msgs = result["messages"][len(msgs):]
         msgs = result["messages"]
+        session.last_trace += trace_lines(new_msgs)
 
         tools_called = set()
         for m in new_msgs:

@@ -6,7 +6,7 @@
 
 At start-up the bot reads OpenRouter's own public model list (only when an OpenRouter lane is configured), saves a copy for 24 hours, and then:
 
-- **fills in the real price** of each OpenRouter model, so the `LLM_PRICE_PRIMARY` and `LLM_PRICE_BACKUP` lines can be **deleted** (if you keep them, yours wins);
+- **fills in the real price** of each OpenRouter model, so you **do not need** the `LLM_PRICE_PRIMARY` and `LLM_PRICE_BACKUP` lines: on an OpenRouter lane **OpenRouter's list wins** over them (Stage 4.7, rule B), a leftover line is ignored, and the banner says so;
 - **blocks a model name that does not exist**, with a hint, for example *OpenRouter has no model named 'google/gemini-2-5-flash'. Did you mean: google/gemini-2.5-flash?*;
 - **blocks a model that cannot use tools**, because the bot would silently stop being able to look up products and place orders;
 - shows `(price from OpenRouter)` on the banner, so you can see where each price came from.
@@ -144,3 +144,19 @@ Find-OR "" 3            # everything whose output costs $3 per million or less
 Copy the `id` after `openrouter:` in `LLM_PRIMARY`, and the two price columns into `LLM_PRICE_PRIMARY` as `in_perM,out_perM`. Then confirm with `python -m check_lanes`. (`:free` models are left out on purpose: they are rate-limited and the provider may keep the prompts; `:batch` models are a slow bulk tier.) The same list is available inside the project with `python -m check_lanes --models`, but it does not show prices or tool support.
 
 **Stage 4.6 (built 2026-12-15) does this inside the project:** see section 0. The PowerShell finder above still works and shows the same data.
+
+---
+
+## 10. When the banner shows a price you did not expect (Stage 4.7)
+
+Run `python -m check_lanes --where`. It shows which `.env` file is read and where each setting really comes from. **A variable that already exists in your PowerShell session or in Windows beats the `.env` file**, so a line can be commented out in `.env` and still be active. If a price line shows `the process environment ... NOT your .env file`, remove it:
+
+```powershell
+Remove-Item Env:LLM_PRICE_PRIMARY, Env:LLM_PRICE_BACKUP      # this terminal only
+```
+
+For a Windows-wide variable, open Settings, search for "environment variables", and delete it there; then open a new terminal. Since Stage 4.7 an OpenRouter lane uses OpenRouter's price anyway and the banner tells you when it ignores one, so this is housekeeping, not a problem.
+
+**Comments:** write a comment on its **own line** starting with `#`. A comment after a value on the same line becomes part of the value (`LLM_PRIMARY=openrouter:x  # note` gives the model name `x  # note`).
+
+**`python -m chat --trace`** prints, under each reply, the state note the model was given and every tool it called with the tool's answer. It is on screen only: never saved, never logged. Use it when a reply looks wrong, for example a stock claim with no tool call.

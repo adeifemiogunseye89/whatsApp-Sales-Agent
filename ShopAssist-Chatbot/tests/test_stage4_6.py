@@ -284,8 +284,16 @@ def test_n4_the_price_comes_from_openrouters_list():
         assert budget.price_for(GEM) == (0.3, 2.5, False) and budget.price_source(GEM) == "openrouter"
 
 
-def test_n4_the_owners_own_price_still_wins():
+def test_n4_on_an_openrouter_lane_openrouters_price_beats_a_price_line_rule_b():
     with fresh(MODELS), env(LLM_PRICE_PRIMARY="2,10"):
+        assert budget.price_for(GEM) == (0.3, 2.5, False) and budget.price_source(GEM) == "openrouter"
+
+
+def test_n4_your_price_line_is_used_when_openrouter_does_not_list_the_model():
+    with fresh(MODELS), env(LLM_PRICE_PRIMARY="2,10"):
+        unlisted = llm.Lane("primary", "openrouter", "some/unlisted-model")
+        assert budget.price_for(unlisted) == (2.0, 10.0, False) and budget.price_source(unlisted) == "env"
+    with fresh(), env(LLM_PRICE_PRIMARY="2,10"):                     # no list at all (offline, no saved copy)
         assert budget.price_for(GEM) == (2.0, 10.0, False) and budget.price_source(GEM) == "env"
 
 

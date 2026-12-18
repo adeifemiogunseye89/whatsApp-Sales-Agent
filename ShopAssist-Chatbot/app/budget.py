@@ -33,6 +33,10 @@ def price_for(lane) -> tuple[float, float, bool]:
     """-> (input $/M, output $/M, assumed). `assumed` is True when we had to guess."""
     if lane.provider == "ollama":
         return 0.0, 0.0, False
+    if lane.provider == "openrouter":                     # RULE B: on OpenRouter lanes OpenRouter's own list is the truth,
+        p = openrouter_catalog.price(lane.model)          # even over a (possibly stale) LLM_PRICE_<SLOT> line
+        if p:
+            return p[0], p[1], False
     raw = os.getenv(f"LLM_PRICE_{lane.slot.upper()}", "").strip()
     if raw:
         try:
@@ -40,10 +44,6 @@ def price_for(lane) -> tuple[float, float, bool]:
             return float(a), float(b), False
         except ValueError:
             pass
-    if lane.provider == "openrouter":                     # OpenRouter's own price (read at start-up), before built-ins
-        p = openrouter_catalog.price(lane.model)
-        if p:
-            return p[0], p[1], False
     low = lane.model.lower()
     for name, (a, b) in KNOWN_PRICES.items():
         if name in low or name in low.replace(".", "-"):   # OpenRouter spells 5.5 where Anthropic writes 5-5
@@ -55,6 +55,8 @@ def price_source(lane) -> str:
     """Where the price comes from: 'local', 'env' (LLM_PRICE_<SLOT>), 'openrouter', 'built-in' or 'assumed'."""
     if lane.provider == "ollama":
         return "local"
+    if lane.provider == "openrouter" and openrouter_catalog.price(lane.model):
+        return "openrouter"                               # rule B: before any LLM_PRICE_<SLOT>
     raw = os.getenv(f"LLM_PRICE_{lane.slot.upper()}", "").strip()
     if raw:
         try:
@@ -63,9 +65,28 @@ def price_source(lane) -> str:
             return "env"
         except ValueError:
             pass
-    if lane.provider == "openrouter" and openrouter_catalog.price(lane.model):
-        return "openrouter"
     return "assumed" if price_for(lane)[2] else "built-in"
+
+
+def price_override_note(lane) -> str | None:
+    """Rule B's visible side: an OpenRouter lane has OpenRouter's price, and a LLM_PRICE_<SLOT> that disagrees
+    (or is not even 'input,output') is IGNORED. Say so, and say where the stale value is set."""
+    if lane.provider != "openrouter":
+        return None
+    p = openrouter_catalog.price(lane.model)
+    name = f"LLM_PRICE_{lane.slot.upper()}"
+    raw = os.getenv(name, "").strip()
+    if not p or not raw:
+        return None
+    try:
+        a, b = (float(x) for x in raw.split(","))
+        if all(abs(x - y) <= 0.01 * max(y, 1e-9) for x, y in ((a, p[0]), (b, p[1]))):
+            return None                                   # the same price: nothing to tell
+    except ValueError:
+        pass
+    from app import config                                # (late import: config does not import budget)
+    return (f"your {name} ({raw}) is IGNORED: OpenRouter's list says ${p[0]:g}/${p[1]:g}. Remove that line; "
+            f"it is set in {config.origin(name)}")
 
 
 DEMO_ONLY = "DEMO DATA ONLY (free tier)"
@@ -106,9 +127,9 @@ def price_problem(lane) -> str | None:
     ceiling = LLM_PRICE_CEILING
     if ceiling is None or lane.provider == "ollama":
         return None
-    bad = price_setting_error(lane)
+    bad = None if (lane.provider == "openrouter" and openrouter_catalog.price(lane.model)) else price_setting_error(lane)
     if bad:
-        return bad
+        return bad                                        # (an OpenRouter price is not typed, so a typo in the line is moot)
     a, b, assumed = price_for(lane)
     if assumed:
         return (f"its price is unknown: set LLM_PRICE_{lane.slot.upper()}=input,output "

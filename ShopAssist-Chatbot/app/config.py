@@ -2,6 +2,10 @@ import os
 from pathlib import Path
 
 
+ENV_FILE = None                    # the .env file that was read (None: none found, or switched off)
+ENV_FILE_VALUES: dict[str, str] = {}   # what that file says, setting by setting (commented lines are not in it)
+
+
 def _load_dotenv(env_path=None):
     """Read the .env file next to the project (no extra library needed).
     Real environment variables still win if both exist.
@@ -12,11 +16,14 @@ def _load_dotenv(env_path=None):
     env_path = Path(env_path) if env_path else Path(__file__).resolve().parent.parent / ".env"
     if not env_path.exists():
         return
+    global ENV_FILE
+    ENV_FILE = env_path
     for line in env_path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
+        ENV_FILE_VALUES[key.strip()] = value.strip()
         os.environ.setdefault(key.strip(), value.strip())
 
 
@@ -59,6 +66,52 @@ def _float(name: str, default: str) -> float:
 
 _load_dotenv()
 
+
+def origin(name: str) -> str:
+    """Where a setting's value really comes from. Answers "I changed .env and nothing happened": a variable
+    that already exists in the PowerShell session or in Windows WINS over the .env file."""
+    if name not in os.environ:
+        return "not set (the built-in default is used)"
+    if name in ENV_FILE_VALUES and os.environ[name] == ENV_FILE_VALUES[name]:
+        return f"the .env file ({ENV_FILE})"
+    if name in ENV_FILE_VALUES:
+        return "the process environment, which OVERRIDES the different value in your .env file"
+    return "the process environment (a PowerShell session or Windows variable), NOT your .env file"
+
+
+_REPORT_NAMES = ("LLM_PRIMARY", "LLM_BACKUP", "LLM_LOCAL", "LLM_PRICE_PRIMARY", "LLM_PRICE_BACKUP", "LLM_PRICE_CEILING",
+                 "LLM_MAX_OUTPUT_TOKENS", "DAILY_BUDGET_USD", "MODEL_TURNS_PER_HOUR", "OPENROUTER_CATALOG", "GREETING_GAP_HOURS")
+
+
+def env_report() -> list[str]:
+    """Plain-text report for `python -m check_lanes --where`: which .env file is read, whether other .env files
+    exist that are NOT read, and where each important setting comes from. Key values are never shown."""
+    root = Path(__file__).resolve().parent.parent
+    out = []
+    if ENV_FILE:
+        out.append(f"Settings file read: {ENV_FILE}")
+    elif os.environ.get("SHOPASSIST_NO_DOTENV") == "1":
+        out.append("Settings file: switched off (SHOPASSIST_NO_DOTENV=1)")
+    else:
+        out.append(f"Settings file: NOT FOUND. The bot looks for {root / '.env'}")
+    others = [p for p in {root / "app" / ".env", root.parent / ".env", root.parent.parent / ".env"} if p.exists() and p != ENV_FILE]
+    for p in sorted(others):
+        out.append(f"Another .env exists but is NOT read by the bot: {p}")
+    out.append("Settings that are set, and where each value comes from (key values are hidden):")
+    names = list(_REPORT_NAMES) + sorted(k for k in set(os.environ) | set(ENV_FILE_VALUES) if k.endswith("_API_KEY"))
+    shown = 0
+    for name in names:
+        if name not in os.environ:
+            continue
+        value = "set (value hidden)" if name.endswith("_API_KEY") else os.environ[name]
+        out.append(f"  {name:<24} = {value:<42} <- {origin(name)}")
+        shown += 1
+    if not shown:
+        out.append("  (none of them is set: every default is in use)")
+    if any("process environment" in origin(n) for n in names if n in os.environ):
+        out.append("To remove one from this terminal:  Remove-Item Env:NAME      "
+                   "(for Windows itself: Settings > search 'environment variables')")
+    return out
 # ---- WhatsApp ----
 WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")

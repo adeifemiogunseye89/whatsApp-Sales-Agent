@@ -4,6 +4,11 @@ Run from the project folder:
     python -m check_lanes             test each lane in your .env (primary, backup, local)
     python -m check_lanes --models    also list the chat models each key can use
     python -m check_lanes --all       the same, plus the models hidden as not-chat (in case the filter is wrong)
+    python -m check_lanes --where     which .env file is read and where each setting really comes from
+                                      (a PowerShell or Windows variable beats the .env file)
+    python -m check_lanes --models --find gemini --max-out 3
+                                      OpenRouter lanes: list models from OpenRouter's own list with prices and tool
+                                      support, filtered by a word and a top output price (dollars per million)
 
 Why: a lane can be "ready" in the banner and still fail on the first real message
 (no credit, a retired model name, a rate limit). This finds out BEFORE a customer does.
@@ -16,7 +21,7 @@ import time
 
 import httpx
 
-from app import budget, llm
+from app import budget, llm, openrouter_catalog
 from app.config import LLM_TIMEOUT_LOCAL, OLLAMA_BASE_URL
 from app.textfmt import safe_console
 
@@ -100,6 +105,8 @@ def explain(kind: str, lane, err: Exception, wait: float | None = None, models: 
     key_name = llm.KEY_ENV.get(lane.provider, "")
     if kind == "price_guard":
         return f"The price guard has switched this lane off because {err}."
+    if kind == "model_check":
+        return f"The model check has switched this lane off because {err}"
     if kind == "no_key":
         return f"No API key found. Add {key_name}=... to your .env file (see CUSTOMIZE.md, section 8)."
     if kind == "no_package":
@@ -136,7 +143,11 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
                show_models: bool = False) -> dict:
     started = clock()
     wait = None
-    problem = budget.price_problem(lane) if llm.has_key(lane) else None      # the price guard comes first: no call, no spend
+    model_problem = openrouter_catalog.model_problem(lane) if llm.has_key(lane) else None   # no call, no spend
+    if model_problem:
+        return {"lane": lane.label, "ok": False, "kind": "model_check", "ms": 0,
+                "fix": explain("model_check", lane, model_problem), "models": [], "estimate": ""}
+    problem = budget.price_problem(lane) if llm.has_key(lane) else None      # the price guard comes next: no call, no spend
     if problem:
         models = lister(lane) if show_models else []
         return {"lane": lane.label, "ok": False, "kind": "price_guard", "ms": 0,
@@ -163,8 +174,47 @@ def check_lane(lane, factory=llm.make_chat_model, lister=list_models, clock=time
             "models": lister(lane) if show_models else []}
 
 
+CATALOG_ROWS = 40
+
+
+def catalog_rows(find: str = "", max_out: float | None = None, show_all: bool = False) -> list:
+    """OpenRouter models from its own list, cheapest output first. By default only models that can use tools
+    (this bot needs them) and that have a known price, without the ':free' and ':batch' variants."""
+    words = [w for w in find.lower().split() if w]
+    rows = []
+    for mid, m in openrouter_catalog.get().items():
+        low = mid.lower()
+        if words and not all(w in low for w in words):
+            continue
+        if not show_all and (not m["tools"] or m["in"] is None or m["out"] is None or low.endswith((":free", ":batch"))):
+            continue
+        if max_out is not None and (m["out"] is None or m["out"] > max_out):
+            continue
+        rows.append((mid, m))
+    rows.sort(key=lambda r: (r[1]["out"] if r[1]["out"] is not None else float("inf"), r[0]))
+    return rows
+
+
+def print_catalog(lane, find: str, max_out, show_all: bool, out) -> None:
+    rows = catalog_rows(find, max_out, show_all)
+    what = "everything, including free, batch and no-tools models" if show_all else "models that can use tools"
+    out(f"  OpenRouter models ({what}), cheapest output first; {min(len(rows), CATALOG_ROWS)} of {len(rows)} shown"
+        + (f" for '{find}'" if find else "") + ":")
+    for mid, m in rows[:CATALOG_ROWS]:
+        price = "price unknown" if m["in"] is None or m["out"] is None else f"in ${m['in']:g}  out ${m['out']:g} per M"
+        flags = ("" if m["tools"] else "  NO TOOLS") + ("  (free tier: demo data only)" if mid.lower().endswith(":free") else "")
+        out(f"    {mid:<46} {price:<30} ctx {m['ctx'] // 1000}k{flags}")
+    if len(rows) > CATALOG_ROWS:
+        out(f"    ... {len(rows) - CATALOG_ROWS} more: narrow with --find <word> or --max-out <dollars per million output tokens>")
+    if not rows:
+        out("    nothing matches: try a shorter --find word")
+    slot = lane.slot.upper()
+    out(f"  Use one as LLM_{slot}=openrouter:<id>. Its price is read from OpenRouter automatically, "
+        f"so you do not need LLM_PRICE_{slot}.")
+
+
 def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models: bool = False, out=print,
-        show_all: bool = False) -> int:
+        show_all: bool = False, find: str = "", max_out: float | None = None) -> int:
     lanes = llm.configured_lanes() if lanes is None else lanes
     if not lanes:
         out("No model lane is configured. Set LLM_PRIMARY (hosted) or LLM_LOCAL (Ollama) in your .env file.")
@@ -172,12 +222,16 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
     good = 0
     for lane in lanes:
         out(f"\n{lane.label}")
+        note = budget.price_override_note(lane)
+        if note:
+            out(f"  NOTE: {note}")
         if budget.free_hosted(lane):
             out(f"  {budget.DEMO_ONLY}: free tiers can let the provider use and review what is sent "
                 "(Google's Gemini terms say so). Use a paid lane for real customers.")
         if not lane.hosted:
             out(f"  (a local model can take a minute or more the first time; waiting up to {LLM_TIMEOUT_LOCAL}s)")
-        r = check_lane(lane, factory, lister, show_models=show_models)
+        use_catalog = lane.provider == "openrouter" and bool(openrouter_catalog.get())
+        r = check_lane(lane, factory, lister, show_models=show_models and not use_catalog)
         if r["ok"]:
             good += 1
             out(f"  OK in {r['ms'] / 1000:.1f}s, replied '{r['text']}', {r['in']} tokens in / {r['out']} out, "
@@ -188,13 +242,18 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
         elif r["kind"] == "price_guard":
             out("  BLOCKED by the price guard")
             out(f"  Fix: {r['fix']}")
+        elif r["kind"] == "model_check":
+            out("  BLOCKED by the model check")
+            out(f"  Fix: {r['fix']}")
         else:
             out(f"  FAILED ({r['kind']}) after {r['ms'] / 1000:.1f}s")
             out(f"  Fix: {r['fix']}")
             if r.get("detail"):
                 out(f"  Provider said: {r['detail']}")
         models = r["models"]
-        if models and (show_models or not r["ok"]):
+        if show_models and use_catalog:
+            print_catalog(lane, find, max_out, show_all, out)
+        elif models and (show_models or not r["ok"]):
             out(f"  Chat models this key can use ({len(models)}):")
             for line in _wrap(models):
                 out("    " + line)
@@ -215,10 +274,29 @@ def run(lanes=None, factory=llm.make_chat_model, lister=list_models, show_models
     return 0 if good else 1
 
 
+def _flag(argv, name):
+    i = argv.index(name) if name in argv else -1
+    return argv[i + 1] if 0 <= i < len(argv) - 1 else None
+
+
 def main(argv=None) -> int:
     safe_console()
     argv = sys.argv[1:] if argv is None else argv
-    return run(show_models="--models" in argv or "--all" in argv, show_all="--all" in argv)
+    if "--where" in argv:                                    # which .env is read, and where each setting really comes from
+        from app import config
+        for line in config.env_report():
+            print(line)
+        return 0
+    find = _flag(argv, "--find") or ""
+    raw = _flag(argv, "--max-out")
+    try:
+        max_out = float(raw) if raw else None
+    except ValueError:
+        print(f"--max-out must be a number (US dollars per million output tokens), but you wrote '{raw}'.")
+        return 2
+    openrouter_catalog.warm(llm.configured_lanes())          # only reads OpenRouter's list when an OpenRouter lane exists
+    return run(show_models="--models" in argv or "--all" in argv or "--find" in argv,
+               show_all="--all" in argv, find=find, max_out=max_out)
 
 
 if __name__ == "__main__":

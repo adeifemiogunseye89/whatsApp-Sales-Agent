@@ -253,6 +253,16 @@ def usage_from(new_msgs: list) -> tuple[int, int, int, int, int]:
     return i, o, load, pre, dec
 
 
+FAIL_FAST_MARKERS = ("empty response",)
+
+
+def fail_fast(e: Exception) -> bool:
+    """A temporary error that retrying the same model will not cure, so go straight to the next lane. Seen live:
+    OpenRouter's "502 Provider returned an empty response" on tool calls failed on BOTH attempts every time
+    (five of five), wasting about 5 seconds per customer message."""
+    return any(m in str(e).lower() for m in FAIL_FAST_MARKERS)
+
+
 def block_reason(lane) -> str | None:
     """Why a lane may not run, worded for the banner: the MODEL CHECK first (an OpenRouter name that does not
     exist, or a model that cannot use tools), then the PRICE GUARD."""
@@ -306,6 +316,9 @@ class LaneRouter:
             price = "free" if not (a or b) else f"${a:g}/${b:g} per M tokens" + (" (ASSUMED: set LLM_PRICE_" + lane.slot.upper() + ")" if assumed else "")
             if budget.price_source(lane) == "openrouter":
                 price += " (price from OpenRouter)"
+                note = budget.price_override_note(lane)
+                if note:
+                    price += f" [NOTE: {note}]"
             estimate = budget.estimate_text(lane)
             marker = budget.DEMO_ONLY if state == "ready" and budget.free_hosted(lane) else ""
             out.append(f"{lane.label}: {state}, {price}" + (f", {estimate}" if estimate else "") + (f", {marker}" if marker else ""))
@@ -400,8 +413,8 @@ class LaneRouter:
                     self._failed(lane, kind, e, wait)
                     tried.append((lane.label, kind))
                     timings.append(int((self._clock() - started) * 1000))
-                    if kind == "transient":
-                        self._sleep(0.5)
+                    if kind == "transient" and not fail_fast(e) and attempt < (1 if lane.hosted else 0):
+                        self._sleep(0.5)                     # only when a second attempt follows: no wait before giving up
                         continue
                     if kind == "rate_limit" and wait is not None and wait <= SHORT_WAIT_SECONDS and not waited:
                         waited = True                        # a few seconds: wait it out and retry once

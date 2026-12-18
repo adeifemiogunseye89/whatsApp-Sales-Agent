@@ -14,6 +14,7 @@ from app.textfmt import safe_console
 
 PHONE = "live-user"   # pretend phone number for your test session
 QUIET = "--quiet" in sys.argv   # hide the [state] / [turn] developer lines
+TRACE = "--trace" in sys.argv   # show each turn's tool calls and results (and the state note), on screen only
 
 
 def main():
@@ -54,6 +55,11 @@ def main():
             print("Bot: [thinking came back empty — please repeat that]\n")
             continue
         print(f"Bot: {reply}\n")
+        if TRACE:
+            trace = get_session(PHONE).last_trace
+            for line in trace or ["(no model call this turn: the reply was written by code)"]:
+                print(f"      [trace] {line}")
+            print()
         if QUIET:
             continue
         st = get_session(PHONE)   # dev-only: the truth, next to what the model said
